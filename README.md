@@ -1,42 +1,21 @@
-A deterministic spatiotemporal data fusion engine and REST API designed to synthesize daily, high-spatial-resolution spectral indices (**NDVI** and **NDWI** at 10m resolution) by combining sparse high-resolution observations (Sentinel-2 style) with daily coarse-resolution observations (MODIS style).
+A deterministic spatiotemporal data fusion engine and crash-safe chunked binary raster store that reconstructs daily 10m spectral indices (**NDVI** and **NDWI**) from sparse 10m observations and daily 250m coarse observations.
 
-## Overview
+## Core Architecture
 
-Earth observation workflows often face a trade-off between **spatial resolution** (e.g., 10m every ~5–8 days) and **temporal revisit frequency** (e.g., 250m–500m daily). This project solves that gap using deterministic, physics-informed map algebra (delta-based spatiotemporal downscaling) rather than heavy black-box machine learning models.
+1. **Regularized Inverse-Problem Fusion Solver (Matrix-Free PCG):**
+   - Formulates daily 10m reconstruction as a sparse regularized least-squares problem:
+     $$\min_{x_t} \|H x_t - y_t\|_2^2 + \lambda_{\text{temp}} \|W_t (x_t - x_{\text{prior}})\|_2^2 + \lambda_{\text{spat}} \|\nabla x_t\|_2^2$$
+   - Models the exact area-weighted spatial aggregation operator $H$ (with 1-pixel misregistration estimation), adapts temporal regularization weights $W_t$ during abrupt harvest/flood events, and solves via a custom Preconditioned Conjugate Gradient (PCG) solver.
+   - Benchmarked head-to-head against a vectorized STARFM baseline on held-out ground truth, reporting error separately on **stable** vs. **changed** pixels and enforcing coarse radiometric consistency.
 
-### Key Capabilities
-* **Synthetic & Cloud-Native Ingestion:** Generates reproducible multi-sensor raster fixtures and supports partial reading of Cloud Optimized GeoTIFFs (COGs).
-* **Automated Cloud Masking:** Bitmask filtering using Sentinel-2 Scene Classification Layer (`SCL`) and MODIS Quality Assessment (`QA`) flags.
-* **Spatial Grid Alignment:** Reprojection and spatial resampling (`rioxarray` / `rasterio`) to align multi-resolution grids onto a unified 10m coordinate reference system.
-* **Deterministic Fusion Engine:** Computes relative temporal gradients ($\Delta$) from daily coarse observations and applies them to the latest cloud-free high-resolution structural baseline.
-* **Zarr Storage & FastAPI Delivery:** Persists synthetic spatiotemporal cubes in **Zarr** format and exposes REST endpoints to query daily interpolated time-series and zonal statistics over GeoJSON polygons.
+2. **Crash-Safe Chunked Spatiotemporal Raster Store:**
+   - Custom binary format partitioning $(T, Y, X)$ cubes into fixed 3D spatial-temporal chunks with scale-factor `int16` quantization and `zlib` compression.
+   - Append-only chunk writes with a CRC32-verified byte-offset index committed atomically via `os.replace`, guaranteeing readability after mid-write crashes.
 
-## Project Structure
+3. **Synthetic Benchmark World Generator:**
+   - Generates a $1024 \times 1024$ (10m) $\times 180$-day ground-truth landscape with procedural land parcels, seasonal phenology, abrupt harvest/flood step changes, cloud/shadow masks, and sensor misregistration.
 
-```text
-spatiotemporal-satellite-fusion/
-├── pyproject.toml
-├── LICENSE
-├── README.md
-├── src/
-│   └── fusion_engine/
-│       ├── config.py              # Default AOI, grid parameters, and spectral band configs
-│       ├── ingestion/
-│       │   └── stac_client.py     # Multi-sensor data loader & synthetic cube generator
-│       ├── processing/
-│       │   ├── cloud_mask.py      # SCL / QA cloud and shadow bitmask filtering
-│       │   ├── alignment.py       # Reprojection and resampling to 10m target grid
-│       │   └── blender.py         # Deterministic delta-based spatiotemporal fusion
-│       ├── storage/
-│       │   └── zarr_store.py      # Zarr spatiotemporal cube read/write utilities
-│       └── api/
-│           └── main.py            # FastAPI endpoints for fusion and zonal statistics
-└── tests/
-    ├── test_blender.py
-    └── test_cloud_mask.py
-```
-
-## Quick start
+## Quickstart
 
 ```bash
 uv venv
